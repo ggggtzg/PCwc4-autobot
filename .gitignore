@@ -1,0 +1,24 @@
+# Python 缓存与打包中间产物
+__pycache__/
+*.py[cod]
+build/
+dist/
+_dist/
+_build/
+_spec/
+*.spec
+
+# 本地工具数据（不要上传）
+.workbuddy/
+
+# 运行时生成的漏检现场截图
+debug_missed/
+
+# 历史调试截图与临时文件（约 14MB，脚本不依赖）
+_dev_screenshots/
+*.png
+*.bmp
+*.lnk
+
+# 旧版校准配置（新版已内置默认比例，不再需要）
+game_auto_config.json
