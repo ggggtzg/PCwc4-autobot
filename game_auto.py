@@ -1389,9 +1389,9 @@ def main():
     last_kind = None
     same_kind_count = 0   # 连续点同种类型的次数（到2触发点叉后清零）
     last_kind_time = 0.0  # 上次点沙漏/快进的时间，用于连点窗口判定
-    # 检测不到沙漏/快进：6秒内每轮持续检测，满6秒仍找不到就中止
+    # 检测不到沙漏/快进：10秒内每轮持续检测，满10秒仍找不到就中止
     no_action_since = None
-    NO_ACTION_GRACE = 6.0      # 无动作宽限期：期间一直检测，超时中止
+    NO_ACTION_GRACE = 10.0     # 无动作宽限期：期间一直检测，超时中止
     no_game_warned = False
     view_reported = False     # 每次启动只报告一次内容区长宽比和按钮位置
     last_topmost_time = 0.0   # 持续置顶节流
@@ -1509,15 +1509,15 @@ def main():
             prefer = 'fastforward'
         action = find_action(img, SW, SH, view, prefer)
         if action is None:
-            # 6秒内每轮持续检测（上面每轮都调find_action），满6秒仍找不到就中止。
+            # 10秒内每轮持续检测（上面每轮都调find_action），满10秒仍找不到就中止。
             if no_action_since is None:
                 no_action_since = time.time()
                 last_wait_report = time.time()
-                print("  [等待] 未识别到沙漏/快进，6 秒内持续检测…")
+                print("  [等待] 未识别到沙漏/快进，10 秒内持续检测…")
                 sys.stdout.flush()
             elif time.time() - no_action_since >= NO_ACTION_GRACE:
                 print("\n" + "!" * 50)
-                print("  [中止] 6 秒内仍识别不到沙漏/快进，且没有校准点。")
+                print("  [中止] 10 秒内仍识别不到沙漏/快进，且没有校准点。")
                 print("  可以把鼠标移到【快进】按 F2、或【沙漏】按 F3 校准；")
                 print("  校准好或游戏画面恢复后，按 F1 继续运行。")
                 print("!" * 50)
