@@ -246,7 +246,7 @@ state = {
     'close_rel': None,      # F4校准的红叉位置（内容区比例）
 }
 paused = False
-stopped = False         # 10 秒识别不到后的中止状态；F1 可从这里恢复
+stopped = False         # 重检后仍识别不到而中止的状态；F1 可从这里恢复
 mouse_baseline = None
 script_moving = False
 SW, SH = 0, 0                 # 屏幕尺寸，main 里设置
@@ -1389,9 +1389,9 @@ def main():
     last_kind = None
     same_kind_count = 0   # 连续点同种类型的次数（到2触发点叉后清零）
     last_kind_time = 0.0  # 上次点沙漏/快进的时间，用于连点窗口判定
-    # 图形/校准点都没有时，先等 10 秒重判一次，仍找不到才中止
+    # 检测不到沙漏/快进：6秒内每轮持续检测，满6秒仍找不到就中止
     no_action_since = None
-    NO_ACTION_GRACE = 10.0
+    NO_ACTION_GRACE = 6.0      # 无动作宽限期：期间一直检测，超时中止
     no_game_warned = False
     view_reported = False     # 每次启动只报告一次内容区长宽比和按钮位置
     last_topmost_time = 0.0   # 持续置顶节流
@@ -1509,16 +1509,15 @@ def main():
             prefer = 'fastforward'
         action = find_action(img, SW, SH, view, prefer)
         if action is None:
-            # 图形和校准点都没有：先等 10 秒，期间照常检测红勾和校准请求，
-            # 10 秒内一旦出现就继续；满 10 秒仍找不到才中止。
+            # 6秒内每轮持续检测（上面每轮都调find_action），满6秒仍找不到就中止。
             if no_action_since is None:
                 no_action_since = time.time()
                 last_wait_report = time.time()
-                print("  [等待] 未识别到沙漏/快进且无校准点，10 秒内再判定…")
+                print("  [等待] 未识别到沙漏/快进，6 秒内持续检测…")
                 sys.stdout.flush()
             elif time.time() - no_action_since >= NO_ACTION_GRACE:
                 print("\n" + "!" * 50)
-                print("  [中止] 10 秒内仍识别不到沙漏/快进，且没有校准点。")
+                print("  [中止] 6 秒内仍识别不到沙漏/快进，且没有校准点。")
                 print("  可以把鼠标移到【快进】按 F2、或【沙漏】按 F3 校准；")
                 print("  校准好或游戏画面恢复后，按 F1 继续运行。")
                 print("!" * 50)
@@ -1527,9 +1526,9 @@ def main():
                 stopped = True
                 no_action_since = None
             else:
-                # 每2秒报告一次仍在等待，避免长时间静默让用户以为卡死
-                if time.time() - last_wait_report >= 2.0:
-                    print("  [等待中] 仍未识别到，请按 F2/F3/F4 校准或检查游戏画面…")
+                # 每1秒报告一次，避免静默
+                if time.time() - last_wait_report >= 1.0:
+                    print("  [检测中] 仍未识别到，请按 F2/F3/F4 校准或检查游戏画面…")
                     sys.stdout.flush()
                     last_wait_report = time.time()
             tick()
