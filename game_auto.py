@@ -18,6 +18,7 @@
   - F1 -> 暂停时恢复；运行时完全退出
   - F2 -> 把鼠标当前位置设为快进坐标并保存（按内容区比例）
   - F3 -> 把鼠标当前位置设为沙漏坐标并保存（按内容区比例）
+  - F4 -> 把鼠标当前位置设为红叉坐标并保存（按内容区比例）
 
 运行：双击桌面「世界征服者4自动脚本」快捷方式，或 game_auto.exe
 """
@@ -55,7 +56,7 @@ gdi32 = ctypes.windll.gdi32
 
 SW_MAXIMIZE = 3
 SW_RESTORE = 9
-VK_F1, VK_F2, VK_F3 = 0x70, 0x71, 0x72
+VK_F1, VK_F2, VK_F3, VK_F4 = 0x70, 0x71, 0x72, 0x73
 VK_LBUTTON = 0x01
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
@@ -82,14 +83,14 @@ GLYPH_WHITE_COLOR_MAX_DIFF = 55    # 白/灰：三通道差不能太大
 GLYPH_BG_MIN_CONTRAST = 18         # 图形平均亮度 - 周围底色平均亮度 的下限
 GLYPH_TEMPLATE_N = 24
 
-HOURGLASS_SEARCH_BOX = (0.90, 0.900, 1.01, 1.00)  # 右下角小窗；沙漏中心约 y0.936，上界0.90容纳整个图形块
+HOURGLASS_SEARCH_BOX = (0.86, 0.84, 1.01, 1.00)  # 右下按钮区（上界放宽防截断）
 HOURGLASS_MIN_PIXELS_RATIO = 0.00006
 HOURGLASS_BOX_W_RATIO = (0.010, 0.060)
 HOURGLASS_BOX_H_RATIO = (0.015, 0.095)
 HOURGLASS_ASPECT_RANGE = (0.55, 1.85)
 HOURGLASS_MATCH_MIN = 0.68
 
-# 从实拍沙漏图形归一化得到（24x24，#=白色图形）。替换物与它形状差异明显。
+# 沙漏图形模板（24x24，实拍提取，#=白色图形）。
 HOURGLASS_TEMPLATE = """
 ...........#............
 ..........##............
@@ -117,13 +118,17 @@ HOURGLASS_TEMPLATE = """
 ..............#.........
 """
 
-# 快进（左下角白色双三角）同样改成图形模板；找不到时仍用固定比例兜底。
-FASTFORWARD_SEARCH_BOX = (0.00, 0.900, 0.08, 1.00)  # 左下角小窗；快进中心约 y0.936，上界0.90容纳整个图形块
+# 快进（左下角白底黑框 + 白色三箭头>>>）图形模板。
+# 用户明确：快进键和握手键永远都在左下角。
+# 之前误把快进框移到右下角导致识别不到，现恢复左下区域。
+# 快进实际在内容区 x≈0.16 y≈0.93，握手在其更左侧或同区域。
+FASTFORWARD_SEARCH_BOX = (0.00, 0.84, 0.25, 1.00)  # 左下按钮区（上界放宽防截断；形状判据区分握手）
 FASTFORWARD_MIN_PIXELS_RATIO = 0.00006
-FASTFORWARD_BOX_W_RATIO = (0.010, 0.075)
-FASTFORWARD_BOX_H_RATIO = (0.012, 0.075)
+FASTFORWARD_BOX_W_RATIO = (0.010, 0.12)
+FASTFORWARD_BOX_H_RATIO = (0.012, 0.12)
 FASTFORWARD_ASPECT_RANGE = (1.10, 3.20)
-FASTFORWARD_MATCH_MIN = 0.62
+FASTFORWARD_MATCH_MIN = 0.85  # 真快进0.94/0.93；0.62~0.76是误检，必须过滤
+
 FASTFORWARD_TEMPLATE = """
 ............#...........
 ##..........##..........
@@ -160,11 +165,13 @@ HOURGLASS_TEMPLATE_BITS = _template_bits(HOURGLASS_TEMPLATE)
 HOURGLASS_TEMPLATE_COUNT = sum(HOURGLASS_TEMPLATE_BITS)
 FASTFORWARD_TEMPLATE_BITS = _template_bits(FASTFORWARD_TEMPLATE)
 FASTFORWARD_TEMPLATE_COUNT = sum(FASTFORWARD_TEMPLATE_BITS)
+WAIJIAO_TW, WAIJIAO_TH = 30, 18
 
-# 红勾区域（相对内容区）—— 点沙漏后必出一个红勾，位置会有偏移，
-# 范围不能收得太窄；保留中下方较宽区域，避免漏检。
-RED_ZONE_X = (0.327, 0.608)
-RED_ZONE_Y = (0.527, 1.00)
+# 红勾区域（相对内容区）—— 红勾只出现在画面左侧到中间，绝不会在偏右处；
+# 右侧的红色是地图单位/占领区，必须排除，否则会误检。
+# 上下范围放宽（弹窗可能偏上或偏下），靠颜色+尺寸+填充率筛选防误检。
+RED_ZONE_X = (0.20, 0.62)
+RED_ZONE_Y = (0.25, 1.00)
 
 # 红勾识别参数：半透明红勾 G/B 可能到 60~70，放宽但要保证 R 明显占优
 RED_R_MIN = 125
@@ -177,10 +184,12 @@ RED_PIXELS_RATIO = 0.00006
 RED_BOX_W_RATIO = (0.045, 0.24)
 RED_BOX_H_RATIO = (0.018, 0.15)
 MIN_FILL_RATIO = 0.45
+# 真红勾按钮里有白色对勾；地图红褐色地形块没有白色。白色占比低于此值判为地形误检。
+RED_WHITE_MIN_RATIO = 0.008   # 实测白勾占比约1.4%，阈值取0.8%留余量；地形无白色故能排除
 
 # 点沙漏后弹出的“结束当前回合”确认框：红勾是亮红按钮+白色对勾，
 # 有时落在内容区检测之外，单独用屏幕中央区域兜底识别。
-MODAL_RED_ZONE_X = (0.20, 0.80)
+MODAL_RED_ZONE_X = (0.20, 0.62)   # 同样排除画面右侧（地图红色），红勾只在左侧到中间
 MODAL_RED_ZONE_Y = (0.30, 0.80)
 MODAL_RED_R_MIN = 170
 MODAL_RED_GB_MAX = 70
@@ -191,11 +200,16 @@ MODAL_MIN_FILL = 0.45
 MODAL_WHITE_RATIO = 0.005   # 白色对勾只占按钮约1.4%，不能设太高
 MODAL_RED_TIMEOUT = 5.0
 
-CHECK_INTERVAL = 0.02  # 每轮结束后的节流；防止点击过快
+CHECK_INTERVAL = 0     # 其他循环间隔全部去掉（全速轮询）
+MIN_CLICK_INTERVAL = 0.0  # 普通点击（红勾/红叉）不等待，能快就快
+ACTION_CLICK_GAP = 0.3    # 沙漏/快进最低点击间隔0.3秒
+SAME_KIND_WINDOW = 0.4    # 连点判定窗口：两次同种点击间隔<=0.4秒才算连点
+_last_click_time = 0.0    # 上一次点击的时间戳
+FIRST_RED_WAIT = 0.1   # 启动后等首个红勾的最长时间（秒），超时改为点沙漏
 
 
 def tick():
-    """每轮统一节流，所有 continue 分支都调用它。"""
+    """每轮统一节流（间隔已设为0，不做实际等待）。"""
     if CHECK_INTERVAL > 0:
         time.sleep(CHECK_INTERVAL)
 
@@ -224,11 +238,12 @@ class POINT(ctypes.Structure):
     _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
 
 
-# 校准坐标（内容区比例）：F2=快进，F3=沙漏；None = 用户还没校准
+# 校准坐标（内容区比例）：F2=快进，F3=沙漏，F4=红叉；None = 用户还没校准
 # 不再内置默认坐标：图形和校准点都没有时应当停下让用户处理，而不是瞎点
 state = {
     'fastforward_rel': None,
     'hourglass_rel': None,
+    'close_rel': None,      # F4校准的红叉位置（内容区比例）
 }
 paused = False
 stopped = False         # 10 秒识别不到后的中止状态；F1 可从这里恢复
@@ -241,22 +256,12 @@ _cached_winkey = None
 _grab_local = threading.local()
 _cached_hwnd = None
 # 热键线程只发校准请求，主循环复用截图处理
-calib_request = None          # None / 'F2' / 'F3'
+calib_request = None          # None / 'F2' / 'F3' / 'F4'
 calib_pos = (0, 0)
 
 
-def clear_calibration():
-    """删除磁盘上的校准点文件。"""
-    try:
-        if os.path.exists(CONFIG):
-            os.remove(CONFIG)
-    except Exception:
-        pass
-
-
 def load_config():
-    """启动时加载校准点。注意：上次运行留下的校准点已在退出/启动时清除，
-    这里通常读不到东西——校准只在本次运行有效，关掉脚本即作废。"""
+    """启动时加载校准点。F2/F3/F4 校准点持久化保存，重启后继续有效。"""
     if os.path.exists(CONFIG):
         try:
             with open(CONFIG, 'r', encoding='utf-8') as f:
@@ -265,6 +270,8 @@ def load_config():
                 state['fastforward_rel'] = list(d['fastforward_rel'])
             if 'hourglass_rel' in d:
                 state['hourglass_rel'] = list(d['hourglass_rel'])
+            if 'close_rel' in d:
+                state['close_rel'] = list(d['close_rel'])
             return True
         except Exception:
             pass
@@ -274,7 +281,8 @@ def load_config():
 def save_config():
     with open(CONFIG, 'w', encoding='utf-8') as f:
         json.dump({'fastforward_rel': state['fastforward_rel'],
-                   'hourglass_rel': state['hourglass_rel']},
+                   'hourglass_rel': state['hourglass_rel'],
+                   'close_rel': state['close_rel']},
                   f, ensure_ascii=False, indent=2)
 
 
@@ -293,7 +301,7 @@ def hotkey_listener():
     F2/F3 只发校准请求，由主循环复用截图处理。"""
     global paused, stopped, mouse_baseline, script_moving, calib_request, calib_pos
     mouse_baseline = get_cursor()
-    prev = {VK_F1: False, VK_F2: False, VK_F3: False}
+    prev = {VK_F1: False, VK_F2: False, VK_F3: False, VK_F4: False}
     while True:
         now = {vk: key_down(vk) for vk in prev}
 
@@ -310,11 +318,10 @@ def hotkey_listener():
                 reset_view()   # 恢复时重新判定内容区，不沿用旧缓存
                 print("\n[F1] 已恢复运行（已重新检测游戏画面）")
             else:
-                print("\n[F1] 完全停止，脚本已退出（已清除校准点）。")
+                print("\n[F1] 完全停止，脚本已退出（校准点已保留）。")
                 sys.stdout.flush()
                 release_mouse_buttons()
                 restore_game_window()
-                clear_calibration()
                 os._exit(0)
             sys.stdout.flush()
 
@@ -326,6 +333,11 @@ def hotkey_listener():
         if now[VK_F3] and not prev[VK_F3]:
             calib_pos = get_cursor()
             calib_request = 'F3'
+            sys.stdout.flush()
+
+        if now[VK_F4] and not prev[VK_F4]:
+            calib_pos = get_cursor()
+            calib_request = 'F4'
             sys.stdout.flush()
 
         prev = now
@@ -340,7 +352,11 @@ def hotkey_listener():
 
 def is_game_title(title):
     """游戏窗口标题：中文「世界征服者」或英文「World Conqueror」。
-    两种都要支持，否则英文标题的真实游戏窗口会被漏掉。"""
+    两种都要支持，否则英文标题的真实游戏窗口会被漏掉。
+    注意：本脚本的控制台窗口标题是「世界征服者4自动脚本」，也含「世界征服者」，
+    必须排除，否则会把自己的黑窗口当成游戏去识别。"""
+    if '自动脚本' in title:
+        return False
     t = title.lower()
     return ('世界征服者' in title) or ('world conqueror' in t)
 
@@ -354,6 +370,9 @@ def is_real_game_window(hwnd):
     try:
         cls = ctypes.create_unicode_buffer(256)
         user32.GetClassNameW(hwnd, cls, 256)
+        # 控制台/终端窗口类名：绝不能当成游戏窗口
+        if cls.value in ('ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS'):
+            return False
         if cls.value == 'ApplicationFrameWindow':
             # 查子窗口里有没有 World Conqueror（真游戏的核心视图）
             found = [False]
@@ -438,13 +457,26 @@ def restore_game_window():
 
 def move_console_away():
     """把本脚本的控制台黑窗口移到屏幕左上角并缩小，避免挡住游戏画面。
-    黑窗口若盖在游戏右下角，沙漏/快进就会被遮住导致识别不到。"""
+    黑窗口若盖在游戏右下角，沙漏/快进就会被遮住导致识别不到。
+    游戏随后还会被置顶，双保险。"""
     try:
-        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        k32 = ctypes.windll.kernel32
+        k32.GetConsoleWindow.restype = wintypes.HWND
+        hwnd = k32.GetConsoleWindow()
         if not hwnd:
             return
-        # 放在左上角，宽度 560、高度 300；游戏窗口通常在中间/右侧
-        user32.MoveWindow(hwnd, 0, 0, 560, 300, True)
+        # 找游戏窗口位置，把控制台放到离它最远的屏幕角落
+        sw, sh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+        cw, ch = 560, 300
+        win = find_game_window()
+        # 默认左上角；若游戏在左上区域则改放右下
+        x, y = 0, 0
+        if win:
+            gx, gy = win[1], win[2]
+            if gx < cw + 100 and gy < ch + 100:
+                x, y = sw - cw, sh - ch
+        user32.MoveWindow(hwnd, x, y, cw, ch, True)
+        user32.ShowWindow(hwnd, 5)   # SW_SHOW，确保移动生效
     except Exception:
         pass
 
@@ -593,6 +625,16 @@ def get_view(img, w, h):
     winkey = (win[1], win[2], win[3], win[4]) if win else None
     if _cached_view is not None and winkey == _cached_winkey:
         return _cached_view
+
+    # 窗口尺寸/位置变化（含用户随时拖动缩放）：直接用窗口几何算内容区。
+    # 颜色检测依赖当前帧，若那一帧被遮挡/半透明/缩放伪影污染会跑偏；
+    # 而窗口矩形是系统实时给的、不受遮挡影响，按它推16:10内容区最可靠。
+    # 校准点/按钮都按内容区比例存储，内容区几何准 -> 缩放后点击自动跟随。
+    if win and _cached_winkey is not None and winkey != _cached_winkey:
+        geo = _valid_view(default_view(w, h, win), w, h) or default_view(w, h, win)
+        _cached_view = geo
+        _cached_winkey = winkey
+        return geo
 
     if win:
         wx, wy, ww, wh = win[1], win[2], win[3], win[4]
@@ -821,6 +863,25 @@ def find_all_red(img, w, h, view=None):
             fill = cnt / max(1, ((maxx-minx+1)*(maxy-miny+1)))
             if fill < MIN_FILL_RATIO:
                 continue
+            # 关键：真红勾按钮里有白色对勾，红褐色地形块没有白色。
+            # 不加这个验证，地图上的深红褐色区域会误检成红勾。
+            bx0, by0 = x0 + minx*step, y0 + miny*step
+            bx1, by1 = x0 + maxx*step, y0 + maxy*step
+            white = total = 0
+            for sy in range(by0, by1 + 1):
+                if sy >= h:
+                    continue
+                row = sy * w * 4
+                for sx in range(bx0, bx1 + 1):
+                    if sx >= w:
+                        continue
+                    q = row + sx * 4
+                    br, bg, rr = img[q], img[q+1], img[q+2]
+                    total += 1
+                    if rr > 170 and bg > 170 and br > 170 and max(rr, bg, br) - min(rr, bg, br) < 60:
+                        white += 1
+            if total and white / total < RED_WHITE_MIN_RATIO:
+                continue
             cx = (x0 + (minx+maxx)//2*step)
             cy = (y0 + (miny+maxy)//2*step)
             result.append((cx, cy, cnt, fill))
@@ -934,16 +995,32 @@ def _detect_template_glyph(img, w, h, view, search_box, min_pixels_ratio,
     if rw <= 8 or rh <= 8:
         return None
 
-    # 中性白/灰图形掩膜
+    # 自适应白色图形掩膜：半透明按钮在海洋/陆地/夜晚底色下，白色图形
+    # 会被压暗或染色，固定绝对阈值/严格色中性都会漏检。
+    # 改为：先采样搜索区亮度分布，取背景基线(中位数)，白像素判定为
+    #   (亮度 >= max(绝对下限, 基线+相对增量)) 且 不过分偏色。
+    # 这样暗背景下被压暗的白图形、浅色地形上的白图形都能提取。
+    brights = []
+    for y in range(y0, y1, 2):
+        row = y * w * 4
+        for x in range(x0, x1, 2):
+            p = row + x * 4
+            b, g, r = img[p], img[p + 1], img[p + 2]
+            brights.append((r + g + b) // 3)
+    brights.sort()
+    bg_base = brights[len(brights) // 2] if brights else 60   # 中位亮度=背景基线
+    # 白色下限：绝对下限与"背景+增量"取较大者；增量不宜太大以免切掉半透明白图形
+    white_floor = max(GLYPH_WHITE_MIN - 25, bg_base + 12)
     white = bytearray(rw * rh)
     for yy, y in enumerate(range(y0, y1)):
         row = y * w * 4
         for xx, x in enumerate(range(x0, x1)):
             p = row + x * 4
             b, g, r = img[p], img[p + 1], img[p + 2]
-            if (r >= GLYPH_WHITE_MIN and g >= GLYPH_WHITE_MIN and
-                    b >= GLYPH_WHITE_MIN and
-                    max(r, g, b) - min(r, g, b) <= GLYPH_WHITE_COLOR_MAX_DIFF):
+            br = (r + g + b) // 3
+            # 放宽色差上限（半透明透底色会染色），但要求三通道都够亮
+            if (br >= white_floor and min(r, g, b) >= white_floor - 30 and
+                    max(r, g, b) - min(r, g, b) <= GLYPH_WHITE_COLOR_MAX_DIFF + 35):
                 white[yy * rw + xx] = 1
 
     visited = bytearray(rw * rh)
@@ -991,11 +1068,16 @@ def _detect_template_glyph(img, w, h, view, search_box, min_pixels_ratio,
             aspect = bw / bh
             if not (aspect_range[0] <= aspect <= aspect_range[1]):
                 continue
-            rcx, rcy = (bx0 + bx1) // 2, (by0 + by1) // 2
-            rx, ry = (rcx - L) / cw, (rcy - T) / ch
+            rcx = (bx0 + bx1) // 2
+            box_cy = (by0 + by1) // 2
+            # 范围检查用原始包围盒中心，避免下方偏移后超出搜索框被过滤
+            rx, ry = (rcx - L) / cw, (box_cy - T) / ch
             if not (search_box[0] <= rx <= search_box[2] and
                     search_box[1] <= ry <= search_box[3]):
                 continue
+            # 图形(沙漏/箭头)上宽下窄，包围盒中心偏上；
+            # 可点击中心约在包围盒中心下方15%高度处。
+            rcy = box_cy + int(bh * 0.15)
 
             # 相对亮度判据：图形必须明显亮于它周围的半透明底板/背景。
             glyph_sum = glyph_n = ring_sum = ring_n = 0
@@ -1050,70 +1132,152 @@ def detect_hourglass(img, w, h, view, search_box=None):
         HOURGLASS_MATCH_MIN)
 
 
+def _is_fastforward_arrows(img, w, h, cx, cy, bw, bh):
+    """区分快进(▶▶两个分离白三角)与握手(一整块白手掌)。
+    依据用户实拍图标：快进白色图案25x14、两块分离三角，中间有垂直缝隙；
+    握手白色图案24x20、连成一片的手掌。
+    判据：白色连通块数>=2 => 快进；否则握手。
+    （不依赖底色——半透明按钮底色随地形变化，红/青都可能出现）"""
+    x0, x1 = cx - bw // 2, cx + bw // 2
+    y0, y1 = cy - bh // 2, cy + bh // 2
+    rw, rh = x1 - x0, y1 - y0
+    if rw < 5 or rh < 5:
+        return False
+    mask = bytearray(rw * rh)
+    for yy in range(rh):
+        sy = y0 + yy
+        if not (0 <= sy < h):
+            continue
+        row = sy * w * 4
+        for xx in range(rw):
+            sx = x0 + xx
+            if not (0 <= sx < w):
+                continue
+            q = row + sx * 4
+            b, g, r = img[q], img[q + 1], img[q + 2]
+            # 白色图案(用户实拍: 亮度>150, 三通道接近)
+            if r > 150 and g > 150 and b > 150 and abs(r - g) < 40 and abs(g - b) < 40:
+                mask[yy * rw + xx] = 1
+    # 连通块计数
+    vis = bytearray(rw * rh)
+    blocks = 0
+    sizes = []
+    for yy in range(rh):
+        for xx in range(rw):
+            i = yy * rw + xx
+            if not mask[i] or vis[i]:
+                continue
+            blocks += 1
+            st = [i]; vis[i] = 1; cnt = 0
+            while st:
+                cur = st.pop(); cyy, cxx = divmod(cur, rw); cnt += 1
+                for nx, ny in ((cxx-1,cyy),(cxx+1,cyy),(cxx,cyy-1),(cxx,cyy+1)):
+                    if 0 <= nx < rw and 0 <= ny < rh:
+                        ni = ny * rw + nx
+                        if mask[ni] and not vis[ni]:
+                            vis[ni] = 1; st.append(ni)
+            sizes.append(cnt)
+    # 用户实拍：快进白色图案25x14(宽高比1.79,扁)，握手24x20(宽高比1.20,方)。
+    # 用白色像素的宽高比区分——快进明显更扁。
+    if blocks == 0:
+        return False
+    total_white = sum(sizes)
+    if total_white < 20:
+        return False
+    # 计算白色图案的实际包围盒
+    wx0 = rw; wx1 = 0; wy0 = rh; wy1 = 0
+    for yy in range(rh):
+        for xx in range(rw):
+            if mask[yy * rw + xx]:
+                wx0 = min(wx0, xx); wx1 = max(wx1, xx)
+                wy0 = min(wy0, yy); wy1 = max(wy1, yy)
+    ww = wx1 - wx0 + 1
+    hh = wy1 - wy0 + 1
+    if hh == 0:
+        return False
+    ratio = ww / hh
+    # 快进ratio约1.79(白像素~181), 握手约1.20(白像素~291)。
+    # 阈值放宽到1.4避免误杀；灰区用白像素数辅助(快进更少)。
+    if ratio >= 1.45:
+        return True
+    if 1.25 <= ratio < 1.45 and total_white < 230:
+        return True
+    return False
+
+
 def detect_fastforward(img, w, h, view, search_box=None):
-    """快进：白色双三角模板匹配，点图形中心。search_box 可传校准位置的小窗。"""
-    return _detect_template_glyph(
+    """快进：白色双箭头▶▶模板匹配，点图形中心。search_box 可传校准位置的小窗。
+    真快进实测相似度0.94/0.93；低分0.62~0.76多为误检(握手/地图白块)。
+    阈值FASTFORWARD_MATCH_MIN=0.85过滤误检；形状判据再区分快进/握手。"""
+    r = _detect_template_glyph(
         img, w, h, view,
         search_box or FASTFORWARD_SEARCH_BOX, FASTFORWARD_MIN_PIXELS_RATIO,
         FASTFORWARD_BOX_W_RATIO, FASTFORWARD_BOX_H_RATIO,
         FASTFORWARD_ASPECT_RANGE,
         FASTFORWARD_TEMPLATE_BITS, FASTFORWARD_TEMPLATE_COUNT,
         FASTFORWARD_MATCH_MIN)
+    if r:
+        # 高置信兜底：真快进实测相似度0.94/0.93，握手误检约0.70~0.76。
+        # 相似度>=0.88直接判快进，避免形状判据在极端缩放下误杀真快进。
+        if r[2] >= 0.88:
+            return r
+        if not _is_fastforward_arrows(img, w, h, r[0], r[1], r[3][2], r[3][3]):
+            return None   # 形状判为握手，排除
+    return r
 
 
 def find_action(img, w, h, view, prefer=None):
-    """找沙漏/快进，互为兜底。
-    优先级：沙漏图形 > 快进图形 > 校准点。
-      沙漏是回合流程触发器，只要图形识别到就先点它（不受交替节奏影响）。
-    prefer: 上次点的类型，用于「只能靠校准点」时的交替 —
-      'hourglass'(上次沙漏) -> 这次优先 F2 快进校准点；
-      'fastforward'(上次快进) -> 这次优先 F3 沙漏校准点。
-      这样每两次 F2 校准点之间必有一次 F3，反之亦然。
-    返回 (kind, x, y, note)；两种都找不到返回 None。
+    """有F2/F3校准点直接用校准坐标（手动指的位置最准，图形中心偏高）；
+    无校准点才用图形识别（用校准框/默认框搜索）。
+    按 prefer 交替。返回 (kind,x,y,note)；都找不到 None。
     """
-    # 1) 沙漏图形：最高优先，出现就点
-    hg = detect_hourglass(img, w, h, view, _box_around(state['hourglass_rel']))
-    if hg:
-        return ('hourglass', hg[0], hg[1], '沙漏图形%.2f' % hg[2])
+    def hourglass_option():
+        if state['hourglass_rel']:
+            r = state['hourglass_rel']
+            x, y = rel_to_abs(view, *r)
+            return ('hourglass', x, y, '沙漏F3校准点(%.4f,%.4f)' % (r[0], r[1]))
+        hg = detect_hourglass(img, w, h, view)
+        if hg:
+            return ('hourglass', hg[0], hg[1], '沙漏图形%.2f' % hg[2])
+        return None
 
-    # 2) 快进图形：次之
-    ff = detect_fastforward(img, w, h, view, _box_around(state['fastforward_rel']))
-    if ff:
-        return ('fastforward', ff[0], ff[1], '快进图形%.2f' % ff[2])
+    def fastforward_option():
+        if state['fastforward_rel']:
+            r = state['fastforward_rel']
+            x, y = rel_to_abs(view, *r)
+            return ('fastforward', x, y, '快进F2校准点(%.4f,%.4f)' % (r[0], r[1]))
+        ff = detect_fastforward(img, w, h, view)
+        if ff:
+            return ('fastforward', ff[0], ff[1], '快进图形%.2f' % ff[2])
+        return None
 
-    # 3) 都没图形：用校准点，按 prefer 交替
-    hg_calib = ff_calib = None
-    if state['hourglass_rel']:
-        r = state['hourglass_rel']
-        x, y = rel_to_abs(view, *r)
-        hg_calib = ('hourglass', x, y, '沙漏F3校准点(%.4f,%.4f)' % (r[0], r[1]))
-    if state['fastforward_rel']:
-        r = state['fastforward_rel']
-        x, y = rel_to_abs(view, *r)
-        ff_calib = ('fastforward', x, y, '快进F2校准点(%.4f,%.4f)' % (r[0], r[1]))
-    # prefer 是「本次希望点的类型」：上次沙漏->prefer快进->点 F2；上次快进->prefer沙漏->点 F3
-    if prefer == 'fastforward' and ff_calib:
-        return ff_calib
-    if prefer == 'hourglass' and hg_calib:
-        return hg_calib
-    return hg_calib or ff_calib
-
-
-def is_hourglass_present(img, w, h, view):
-    """兼容旧测试调用：是否识别到沙漏图形。"""
-    return detect_hourglass(img, w, h, view) is not None
+    if prefer == 'fastforward':
+        return fastforward_option() or hourglass_option()
+    if prefer == 'hourglass':
+        return hourglass_option() or fastforward_option()
+    return hourglass_option() or fastforward_option()
 
 
 def release_mouse_buttons():
-    """确保没有残留的按下状态：连点器中途退出最容易留下左键卡住。"""
-    for flag in (MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP):
-        user32.mouse_event(flag, 0, 0, 0, 0)
+    """确保没有残留的左键按下状态：连点器中途退出最容易留下左键卡住。
+    注意：不要发 RIGHTUP/MIDDLEUP——右键没按下时收到「抬起」事件，
+    Windows 会当成右键点击，鼠标在桌面时会弹出右键菜单。
+    脚本只用左键，无需释放右键/中键。"""
+    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
 
-def click(x, y):
-    global script_moving, mouse_baseline
+def click(x, y, min_gap=None):
+    """点击。min_gap=本次点击前至少要距上次点击多久（None=用MIN_CLICK_INTERVAL）。
+    沙漏/快进用 ACTION_CLICK_GAP=0.3s，红勾/红叉用默认0（能快就快）。"""
+    global script_moving, mouse_baseline, _last_click_time
     script_moving = True
+    if min_gap is None:
+        min_gap = MIN_CLICK_INTERVAL
     try:
+        if _last_click_time > 0 and min_gap > 0:
+            gap = time.time() - _last_click_time
+            if 0 < gap < min_gap:
+                time.sleep(min_gap - gap)
         # 如果系统里还残留左键按下状态，先释放，否则物理点击可能只触发抬起
         if key_down(VK_LBUTTON):
             release_mouse_buttons()
@@ -1122,6 +1286,7 @@ def click(x, y):
     finally:
         # 即使中途异常/F1退出，也保证左键抬起，不会留下“按住”状态
         user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        _last_click_time = time.time()
         mouse_baseline = get_cursor()
         script_moving = False
 
@@ -1143,9 +1308,12 @@ def apply_calibration(view):
     if calib_request == 'F2':
         state['fastforward_rel'] = rel
         print("[F2] 快进坐标已设为 (%.4f, %.4f) 并保存" % tuple(rel))
-    else:
+    elif calib_request == 'F3':
         state['hourglass_rel'] = rel
         print("[F3] 沙漏坐标已设为 (%.4f, %.4f) 并保存" % tuple(rel))
+    else:  # F4
+        state['close_rel'] = rel
+        print("[F4] 红叉坐标已设为 (%.4f, %.4f) 并保存" % tuple(rel))
     save_config()
     sys.stdout.flush()
     calib_request = None
@@ -1156,12 +1324,16 @@ def main():
     global calib_request, calib_pos, stopped
     test_mode = '--test' in sys.argv
     if not test_mode:
+        # 把控制台标题改成「44脚本」：既方便识别，也避免标题含「世界征服者」
+        # 被 find_game_window 误当成游戏窗口
+        try:
+            ctypes.windll.kernel32.SetConsoleTitleW("44脚本")
+        except Exception:
+            pass
         move_console_away()   # 控制台挪到角落，别挡住游戏画面
-        # 启动时先清掉上次遗留的校准点：保证关掉脚本后校准数据不会留存
-        clear_calibration()
-        # 正常退出（关窗口）时恢复置顶+清校准；os._exit 不走 atexit，F1 分支里也显式调用
+        # 校准点持久化：启动时不再清除，F2/F3/F4 校准一次长期有效
+        # 正常退出（关窗口）时恢复置顶；校准点保留
         atexit.register(restore_game_window)
-        atexit.register(clear_calibration)
     release_mouse_buttons()   # 清掉上次连点器可能残留的按键状态
     prepare_game_window()
     reset_view()              # 启动时强制重新判定内容区
@@ -1170,7 +1342,7 @@ def main():
 
     print("=" * 46)
     print(" 世界征服者4 自动脚本（内容区比例版）")
-    print(" 鼠标移动=暂停  F1=恢复/退出  F2=校准快进  F3=校准沙漏")
+    print(" 鼠标移动=暂停  F1=恢复/退出  F2=校准快进  F3=校准沙漏  F4=校准红叉")
     print("=" * 46)
     print("[屏幕] %d x %d" % (SW, SH))
     img = grab(SW, SH)
@@ -1215,13 +1387,21 @@ def main():
     # 快进/沙漏交替节奏：上次点了哪种，这次就优先找另一种。
     # 于是每两次 F2(快进) 之间必有一次 F3(沙漏)，每两次 F3 之间必有一次 F2。
     last_kind = None
+    same_kind_count = 0   # 连续点同种类型的次数（到2触发点叉后清零）
+    last_kind_time = 0.0  # 上次点沙漏/快进的时间，用于连点窗口判定
     # 图形/校准点都没有时，先等 10 秒重判一次，仍找不到才中止
     no_action_since = None
     NO_ACTION_GRACE = 10.0
     no_game_warned = False
+    view_reported = False     # 每次启动只报告一次内容区长宽比和按钮位置
+    last_topmost_time = 0.0   # 持续置顶节流
     # 点沙漏后紧盯红勾（确认框）
     expect_red_after_hg = False
     expect_red_since = 0.0
+    # 外交面板检查：每轮都查「外交」二字（窗口极小仅0.87ms），一旦出现立刻点叉
+    # 启动后先等红勾：点到第一个红勾之前，不点沙漏/快进；超时则直接点沙漏
+    waiting_first_red = True
+    first_red_wait_since = None
 
     while True:
         # 校准请求优先：校准时移动鼠标会暂停，所以必须在暂停判断之前处理
@@ -1241,8 +1421,6 @@ def main():
             continue
         was_paused = False
 
-        # 只处理最小化；不要每轮强制置前主窗口——点沙漏后弹出的确认框
-        # 可能是独立窗口，强制置前主窗口会把确认框盖住，红勾就漏检了。
         win = find_game_window()
         if not win:
             # 没找到真游戏窗口：不在全屏上瞎找红勾/沙漏，提示用户打开游戏
@@ -1263,15 +1441,37 @@ def main():
                 print("  [窗口] 检测到游戏最小化，已自动还原")
                 tick()
                 continue
+            # 持续置顶：用户切换窗口后游戏可能失去顶层，被其它窗口遮挡
+            # 会导致颜色检测采到遮挡物、识别不到按钮。每隔一段时间重新置顶。
+            cur_fg = user32.GetForegroundWindow()
+            if cur_fg != hwnd and time.time() - last_topmost_time >= 1.0:
+                user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0001 | 0x0002)  # HWND_TOPMOST
+                last_topmost_time = time.time()
 
         img = grab(SW, SH)
         view = get_view(img, SW, SH)
 
+        # 每次启动（含F1中断后重启）报告一次：内容区长宽比 + 各按钮实际点击位置。
+        # 所有按钮按内容区比例定位，窗口尺寸变化时自动跟随。
+        if view and not view_reported:
+            view_reported = True
+            vx0, vy0, vx1, vy1 = view
+            cw2, ch2 = vx1 - vx0, vy1 - vy0
+            print("  [内容区] %dx%d 长宽比%.3f" % (cw2, ch2, cw2 / max(1, ch2)))
+            cx3, cy3 = rel_to_abs(view, 0.1799, 0.2532)
+            print("  [红叉位置] 按三图重叠比例 -> (%d,%d)" % (cx3, cy3))
+            for label, key in (("快进", "fastforward_rel"), ("沙漏", "hourglass_rel"), ("红叉F4", "close_rel")):
+                if state[key]:
+                    ax, ay = rel_to_abs(view, *state[key])
+                    print("  [%s校准点] -> (%d,%d)" % (label, ax, ay))
+            sys.stdout.flush()
+
         # 每轮最先检测红勾：即使刚点过沙漏、或本轮已点过快进，也照常检测并点击
         reds = find_all_red(img, SW, SH, view)
-        # 点沙漏后的确认框红勾可能落在内容区检测之外，用屏幕坐标兜底
-        if (not reds and expect_red_after_hg and
-                time.time() - expect_red_since <= MODAL_RED_TIMEOUT):
+        # 确认框红勾可能落在内容区检测之外，或颜色更亮导致主检测漏掉，
+        # 所以每轮都用屏幕坐标兜底一次，不再限制"点沙漏后5秒内"——
+        # "是否结束当前回合"弹窗不一定是点沙漏弹的，错过就漏检。
+        if not reds:
             mr = find_modal_red(img, SW, SH)
             if mr:
                 reds = [(mr[0], mr[1], mr[3][0], 1.0)]
@@ -1282,6 +1482,7 @@ def main():
                 print("  红勾 -> 点击 (%d,%d)" % (cx, cy))
                 click(cx, cy)
                 red_count += 1
+                waiting_first_red = False   # 已点到首个红勾，开始沙漏/快进交替
             tick()
             continue
 
@@ -1291,6 +1492,15 @@ def main():
         if view is None:
             tick()
             continue
+        # 启动后先等红勾；但等不到就别干耗——超过 FIRST_RED_WAIT 秒直接点沙漏
+        if waiting_first_red:
+            if first_red_wait_since is None:
+                first_red_wait_since = time.time()
+            elif time.time() - first_red_wait_since >= FIRST_RED_WAIT:
+                waiting_first_red = False   # 静默超时，直接进入沙漏/快进
+            else:
+                tick()
+                continue
         # 上次点了快进就优先找沙漏，点了沙漏就优先找快进（交替节奏）
         prefer = None
         if last_kind == 'fastforward':
@@ -1303,6 +1513,7 @@ def main():
             # 10 秒内一旦出现就继续；满 10 秒仍找不到才中止。
             if no_action_since is None:
                 no_action_since = time.time()
+                last_wait_report = time.time()
                 print("  [等待] 未识别到沙漏/快进且无校准点，10 秒内再判定…")
                 sys.stdout.flush()
             elif time.time() - no_action_since >= NO_ACTION_GRACE:
@@ -1315,16 +1526,71 @@ def main():
                 release_mouse_buttons()
                 stopped = True
                 no_action_since = None
+            else:
+                # 每2秒报告一次仍在等待，避免长时间静默让用户以为卡死
+                if time.time() - last_wait_report >= 2.0:
+                    print("  [等待中] 仍未识别到，请按 F2/F3/F4 校准或检查游戏画面…")
+                    sys.stdout.flush()
+                    last_wait_report = time.time()
             tick()
             continue
         no_action_since = None   # 找到了，清除等待计时
         kind, x, y, note = action
         print("  %s -> 点(%d,%d)" % (note, x, y))
+        click(x, y, min_gap=ACTION_CLICK_GAP)   # 沙漏/快进至少隔0.3秒
+        # 连点计数：必须"同种 + 间隔<=0.4秒"才算连点；超时重新从1计。
+        now_click = time.time()
+        if kind == last_kind and now_click - last_kind_time <= SAME_KIND_WINDOW:
+            same_kind_count += 1
+        else:
+            same_kind_count = 1
+        last_kind = kind
+        last_kind_time = now_click
+
+        # ★ 红勾绝对优先：点击（尤其沙漏）后紧接着重新抓图检测红勾。
+        # 点沙漏常弹出"是否结束当前回合"确认框，必须先把红勾点掉，
+        # 绝不能在确认框还开着时又去点沙漏/快进或红叉。
+        img2 = grab(SW, SH)
+        # 复用本轮已算好的 view：同一轮内窗口尺寸没变，无需重算
+        reds2 = find_all_red(img2, SW, SH, view)
+        if not reds2:
+            mr2 = find_modal_red(img2, SW, SH)
+            if mr2:
+                reds2 = [(mr2[0], mr2[1], mr2[3][0], 1.0)]
+        if reds2:
+            cx2, cy2, _, _ = min(reds2, key=lambda r: abs(r[0] - SW / 2))
+            print("  红勾(点击后立即复查) -> 点 (%d,%d)" % (cx2, cy2))
+            click(cx2, cy2)
+            red_count += 1
+            expect_red_after_hg = False
+            waiting_first_red = False
+            if kind == 'hourglass':
+                expect_red_since = time.time()
+            tick()
+            continue   # 点完红勾直接进入下一轮，本轮不再点其它
+
         if kind == 'hourglass':
             expect_red_after_hg = True
             expect_red_since = time.time()
-        last_kind = kind
-        click(x, y)
+        # 连续两次点了同一类型（沙漏沙漏 或 快进快进）-> 点一下红叉。
+        # 触发后计数清零：连续3次只触发1次、不会一直点。
+        if same_kind_count == 2 and not paused:
+            # 红叉：三张不同窗口截图(1920x1146/1202/1152)的红块梯形重叠区中心，
+            # 相对内容区比例 (0.1799,0.2532)——三张图均命中该点。
+            # F4校准点仍优先（用户手动指的最准）。
+            vx0, vy0, vx1, vy1 = view
+            if state['close_rel']:
+                r = state['close_rel']
+                cxx, cyy = rel_to_abs(view, *r)
+                src = 'F4校准点'
+            else:
+                CLOSE_X_VIEW_REL = (0.1799, 0.2532)
+                cxx = int(vx0 + CLOSE_X_VIEW_REL[0] * (vx1 - vx0))
+                cyy = int(vy0 + CLOSE_X_VIEW_REL[1] * (vy1 - vy0))
+                src = '固定比例'
+            print("  [连点两次%s] 点红叉%s (%d,%d)" % (kind, src, cxx, cyy))
+            click(cxx, cyy)
+            same_kind_count = 0   # 触发后重置，避免连续3次+反复点叉
         tick()
 
 
