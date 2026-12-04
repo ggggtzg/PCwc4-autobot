@@ -10,7 +10,7 @@
 逻辑：
   每轮立即检测红勾，出现就点掉（中下方窄竖条）；
   然后优先判定右下角沙漏图形、再判定左下角快进图形，命中就点其中心；
-  两者图形都没有时用 F2/F3 校准点（严格交替），再没有则等待后中止。
+  两者图形都没有时用 F2/F3 校准点（严格交替），再没有则一直等待并持续检测，不中止。
   沙漏/快进底板半透明，颜色随背景变化，所以只比较图形亮度和形状。
 
 暂停/恢复：
@@ -246,7 +246,6 @@ state = {
     'close_rel': None,      # F4校准的红叉位置（内容区比例）
 }
 paused = False
-stopped = False         # 重检后仍识别不到而中止的状态；F1 可从这里恢复
 mouse_baseline = None
 script_moving = False
 SW, SH = 0, 0                 # 屏幕尺寸，main 里设置
@@ -299,20 +298,14 @@ def key_down(vk):
 def hotkey_listener():
     """独立线程：监听 F1/F2/F3 上升沿，并检测用户是否移动了鼠标。
     F2/F3 只发校准请求，由主循环复用截图处理。"""
-    global paused, stopped, mouse_baseline, script_moving, calib_request, calib_pos
+    global paused, mouse_baseline, script_moving, calib_request, calib_pos
     mouse_baseline = get_cursor()
     prev = {VK_F1: False, VK_F2: False, VK_F3: False, VK_F4: False}
     while True:
         now = {vk: key_down(vk) for vk in prev}
 
         if now[VK_F1] and not prev[VK_F1]:
-            if stopped:
-                # 从「识别不到而中止」状态恢复，重新检测继续跑
-                stopped = False
-                mouse_baseline = get_cursor()
-                reset_view()
-                print("\n[F1] 已从等待状态恢复运行（已重新检测游戏画面）")
-            elif paused:
+            if paused:
                 mouse_baseline = get_cursor()
                 paused = False
                 reset_view()   # 恢复时重新判定内容区，不沿用旧缓存
@@ -1321,7 +1314,7 @@ def apply_calibration(view):
 
 def main():
     global SW, SH, _cached_view, _cached_winkey
-    global calib_request, calib_pos, stopped
+    global calib_request, calib_pos
     test_mode = '--test' in sys.argv
     if not test_mode:
         # 把控制台标题改成「44脚本」：既方便识别，也避免标题含「世界征服者」
@@ -1389,9 +1382,8 @@ def main():
     last_kind = None
     same_kind_count = 0   # 连续点同种类型的次数（到2触发点叉后清零）
     last_kind_time = 0.0  # 上次点沙漏/快进的时间，用于连点窗口判定
-    # 检测不到沙漏/快进：10秒内每轮持续检测，满10秒仍找不到就中止
-    no_action_since = None
-    NO_ACTION_GRACE = 10.0     # 无动作宽限期：期间一直检测，超时中止
+    # 检测不到沙漏/快进：一直等待并持续检测，直到识别到为止（不中止）
+    last_wait_report = 0.0
     no_game_warned = False
     view_reported = False     # 每次启动只报告一次内容区长宽比和按钮位置
     last_topmost_time = 0.0   # 持续置顶节流
@@ -1410,9 +1402,6 @@ def main():
             tick()
             continue
 
-        if stopped:
-            tick()
-            continue
         if paused:
             if not was_paused:
                 print("  [已暂停] 等待 F1 恢复...")
@@ -1509,31 +1498,14 @@ def main():
             prefer = 'fastforward'
         action = find_action(img, SW, SH, view, prefer)
         if action is None:
-            # 10秒内每轮持续检测（上面每轮都调find_action），满10秒仍找不到就中止。
-            if no_action_since is None:
-                no_action_since = time.time()
+            # 不中止：一直等待并每轮持续检测，识别到沙漏/快进立即继续。
+            # 每3秒提示一次，避免长时间静默；可随时按 F2/F3/F4 校准。
+            if time.time() - last_wait_report >= 3.0:
+                print("  [等待] 未识别到沙漏/快进，持续检测中（可按 F2/F3/F4 校准）…")
+                sys.stdout.flush()
                 last_wait_report = time.time()
-                print("  [等待] 未识别到沙漏/快进，10 秒内持续检测…")
-                sys.stdout.flush()
-            elif time.time() - no_action_since >= NO_ACTION_GRACE:
-                print("\n" + "!" * 50)
-                print("  [中止] 10 秒内仍识别不到沙漏/快进，且没有校准点。")
-                print("  可以把鼠标移到【快进】按 F2、或【沙漏】按 F3 校准；")
-                print("  校准好或游戏画面恢复后，按 F1 继续运行。")
-                print("!" * 50)
-                sys.stdout.flush()
-                release_mouse_buttons()
-                stopped = True
-                no_action_since = None
-            else:
-                # 每1秒报告一次，避免静默
-                if time.time() - last_wait_report >= 1.0:
-                    print("  [检测中] 仍未识别到，请按 F2/F3/F4 校准或检查游戏画面…")
-                    sys.stdout.flush()
-                    last_wait_report = time.time()
             tick()
             continue
-        no_action_since = None   # 找到了，清除等待计时
         kind, x, y, note = action
         print("  %s -> 点(%d,%d)" % (note, x, y))
         click(x, y, min_gap=ACTION_CLICK_GAP)   # 沙漏/快进至少隔0.3秒
